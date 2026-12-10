@@ -1,0 +1,113 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ task['title'] }} - 验收管理 - TeamSync{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <h1>{{ task['title'] }}</h1>
+  <a class="button secondary-button" href="{{ url_for('acceptance') }}">返回验收列表</a>
+</section>
+
+<section class="card">
+  <h2>任务信息</h2>
+  <dl class="detail-grid">
+    <div><dt>负责人</dt><dd>{{ task['assignee_name'] or '未分配' }}</dd></div>
+    <div><dt>截止日期</dt><dd>{{ task['due_date'] }}</dd></div>
+    <div><dt>状态</dt><dd>{{ task['status'] }}</dd></div>
+    <div><dt>进度</dt><dd>{{ task['progress'] }}%</dd></div>
+  </dl>
+  {% if task['description'] %}<p>{{ task['description'] }}</p>{% endif %}
+</section>
+
+<section class="card">
+  <h2>已提交成果</h2>
+  {% if submissions %}
+    <ul class="submission-list">
+      {% for submission in submissions %}
+        <li>
+          <strong>{{ submission['title'] }}</strong>
+          <span>{{ submission['user_name'] }} · {{ submission['created_at'] }}</span>
+          {% if submission['link'] %}<p>链接：<a href="{{ submission['link'] }}" target="_blank" rel="noopener noreferrer nofollow">{{ submission['link'] }}</a></p>{% endif %}
+          <p><strong>环境与版本说明：</strong>{{ submission['environment_notes'] or '未填写' }}</p>
+          <p><strong>改动点：</strong>{{ submission['change_points'] or '未填写' }}</p>
+          <p><strong>数据库说明：</strong>{{ submission['database_notes'] or '未填写' }}</p>
+          <p><strong>已知问题：</strong>{{ submission['known_issues'] or '未填写' }}</p>
+          <p>
+            <strong>是否含 AI 生成内容：</strong>
+            {% if submission['is_ai_generated'] is none %}
+              历史记录未标注
+            {% elif submission['is_ai_generated'] == 1 %}
+              是
+            {% else %}
+              否
+            {% endif %}
+          </p>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="muted">暂无成果，暂不建议提交验收通过。</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>执行验收</h2>
+  <form method="post" action="{{ url_for('task_accept', task_id=task['id']) }}">
+    <input type="hidden" name="source" value="acceptance">
+    <label>
+      <span>验收结果</span>
+      <select name="result">
+        <option value="通过">通过</option>
+        <option value="不通过">不通过</option>
+      </select>
+    </label>
+    <label>
+      <span>验收意见 / 退回原因</span>
+      <textarea name="comment" rows="3"></textarea>
+    </label>
+    <fieldset>
+      <legend>验收检查项</legend>
+      <div class="choice-row">
+        {% for check_name in ['能否运行', '能否部署', '数据是否正确', '安全性检查'] %}
+          <label>
+            <input type="checkbox" name="passed_checks" value="{{ check_name }}">
+            <span>{{ check_name }}</span>
+          </label>
+        {% endfor %}
+      </div>
+      <p class="muted">未勾选的检查项按“未通过”保存；全部勾选后才能验收通过。</p>
+    </fieldset>
+    <button type="submit">保存验收</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>验收记录</h2>
+  {% if acceptances %}
+    <ul class="acceptance-list">
+      {% for acceptance in acceptances %}
+        <li>
+          <strong>{{ acceptance['result'] }}</strong>
+          <span>{{ acceptance['reviewer_name'] }} · {{ acceptance['created_at'] }}</span>
+          {% set checks = acceptance_checks_by_id.get(acceptance['id'], []) %}
+          {% if checks %}
+            <ul class="acceptance-check-list">
+              {% for check in checks %}
+                <li>
+                  <span>{{ check['check_name'] }}</span>
+                  <strong>{{ '通过' if check['passed'] else '未通过' }}</strong>
+                </li>
+              {% endfor %}
+            </ul>
+          {% else %}
+            <p class="muted">未记录检查项</p>
+          {% endif %}
+          {% if acceptance['comment'] %}<p>{{ acceptance['comment'] }}</p>{% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="muted">暂无验收记录。</p>
+  {% endif %}
+</section>
+{% endblock %}

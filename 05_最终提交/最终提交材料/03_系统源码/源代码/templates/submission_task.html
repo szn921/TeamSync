@@ -1,0 +1,139 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ task['title'] }} - 成果提交 - TeamSync{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <h1>{{ task['title'] }}</h1>
+  <a class="button secondary-button" href="{{ url_for('submissions') }}">返回成果列表</a>
+</section>
+
+<section class="card">
+  <h2>任务状态</h2>
+  <dl class="detail-grid">
+    <div><dt>负责人</dt><dd>{{ task['assignee_name'] or '未分配' }}</dd></div>
+    <div><dt>截止日期</dt><dd>{{ task['due_date'] }}</dd></div>
+    <div><dt>状态</dt><dd>{{ task['status'] }}</dd></div>
+    <div><dt>进度</dt><dd>{{ task['progress'] }}%</dd></div>
+  </dl>
+</section>
+
+<section class="card" id="attachments">
+  <h2>任务附件</h2>
+  <form method="post" action="{{ url_for('attachment_upload', task_id=task['id']) }}" enctype="multipart/form-data">
+    <input type="hidden" name="source" value="submissions">
+    <label>
+      <span>上传附件（PDF / DOC / DOCX / TXT，单文件不超过 10MB）</span>
+      <input type="file" name="attachments" multiple accept=".pdf,.doc,.docx,.txt">
+    </label>
+    <button type="submit">上传附件</button>
+  </form>
+  {% if attachments %}
+    <ul class="attachment-list">
+      {% for attachment in attachments %}
+        <li>
+          <div class="attachment-info">
+            <strong>{{ attachment['original_filename'] }}</strong>
+            <span>
+              {{ attachment['file_type']|upper }} ·
+              {{ (attachment['file_size'] / 1024)|round(1) }} KB ·
+              {{ attachment['uploader_name'] or '未知上传人' }} ·
+              {{ attachment['created_at'] }}
+            </span>
+          </div>
+          <div class="attachment-actions">
+            <a class="button secondary-button" href="{{ url_for('attachment_download', attachment_id=attachment['id']) }}">下载</a>
+            <form method="post" action="{{ url_for('attachment_delete', attachment_id=attachment['id']) }}" class="inline-form">
+              <input type="hidden" name="source" value="submissions">
+              <button type="submit">删除</button>
+            </form>
+          </div>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="muted">暂无附件。</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>提交成果</h2>
+  <form method="post" action="{{ url_for('task_submit', task_id=task['id']) }}">
+    <input type="hidden" name="source" value="submissions">
+    <label>
+      <span>提交内容标题 <em class="required-mark">*</em></span>
+      <input name="title" required>
+    </label>
+    <label>
+      <span>链接或位置</span>
+      <input name="link">
+    </label>
+    <label>
+      <span>说明</span>
+      <textarea name="note" rows="3"></textarea>
+    </label>
+    <label>
+      <span>环境与版本说明 <em class="required-mark">*</em></span>
+      <textarea name="environment_notes" rows="3" required></textarea>
+    </label>
+    <label>
+      <span>改动点 <em class="required-mark">*</em></span>
+      <textarea name="change_points" rows="3" required></textarea>
+    </label>
+    <label>
+      <span>数据库说明</span>
+      <textarea name="database_notes" rows="3"></textarea>
+    </label>
+    <label>
+      <span>已知问题</span>
+      <textarea name="known_issues" rows="3"></textarea>
+    </label>
+    <fieldset>
+      <legend>是否含 AI 生成内容 <em class="required-mark">*</em></legend>
+      <div class="choice-row">
+        <label>
+          <input type="radio" name="is_ai_generated" value="1" required>
+          <span>是</span>
+        </label>
+        <label>
+          <input type="radio" name="is_ai_generated" value="0" required>
+          <span>否</span>
+        </label>
+      </div>
+    </fieldset>
+    <button type="submit">提交成果</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>已有成果</h2>
+  {% if submissions %}
+    <ul class="submission-list">
+      {% for submission in submissions %}
+        <li>
+          <strong>{{ submission['title'] }}</strong>
+          <span>{{ submission['user_name'] }} · {{ submission['created_at'] }}</span>
+          {% if submission['link'] %}<p>链接：<a href="{{ submission['link'] }}" target="_blank" rel="noopener noreferrer nofollow">{{ submission['link'] }}</a></p>{% endif %}
+          {% if submission['note'] %}<p>{{ submission['note'] }}</p>{% endif %}
+          <p><strong>环境与版本说明：</strong>{{ submission['environment_notes'] or '未填写' }}</p>
+          <p><strong>改动点：</strong>{{ submission['change_points'] or '未填写' }}</p>
+          <p><strong>数据库说明：</strong>{{ submission['database_notes'] or '未填写' }}</p>
+          <p><strong>已知问题：</strong>{{ submission['known_issues'] or '未填写' }}</p>
+          <p>
+            <strong>是否含 AI 生成内容：</strong>
+            {% if submission['is_ai_generated'] is none %}
+              历史记录未标注
+            {% elif submission['is_ai_generated'] == 1 %}
+              是
+            {% else %}
+              否
+            {% endif %}
+          </p>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="muted">暂无成果提交。</p>
+  {% endif %}
+</section>
+{% endblock %}
