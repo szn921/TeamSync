@@ -309,8 +309,11 @@ button,
 }
 
 button:hover,
-.button:hover {
+.button:hover,
+.button:focus-visible,
+.button:active {
   background: var(--primary-dark);
+  color: #fff;
 }
 
 .secondary-button {
