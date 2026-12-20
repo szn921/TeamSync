@@ -32,7 +32,15 @@
               <td><span class="status-badge status-{{ task['status'] }}">{{ task['status'] }}</span></td>
               <td>{{ task['submission_count'] }}</td>
               <td>{{ task['latest_result'] or '未验收' }}</td>
-              <td><a href="{{ url_for('acceptance_task', task_id=task['id']) }}">进入验收</a></td>
+              <td>
+                {% if task['status'] == '已完成' %}
+                  <a href="{{ url_for('acceptance_task', task_id=task['id']) }}">进入验收</a>
+                {% elif task['status'] == '已验收' %}
+                  <span class="muted">已验收，无需重复验收</span>
+                {% else %}
+                  <span class="muted">尚未完成，暂不可验收</span>
+                {% endif %}
+              </td>
             </tr>
           {% endfor %}
         </tbody>

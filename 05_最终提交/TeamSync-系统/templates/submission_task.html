@@ -58,51 +58,55 @@
 
 <section class="card">
   <h2>提交成果</h2>
-  <form method="post" action="{{ url_for('task_submit', task_id=task['id']) }}">
-    <input type="hidden" name="source" value="submissions">
-    <label>
-      <span>提交内容标题 <em class="required-mark">*</em></span>
-      <input name="title" required>
-    </label>
-    <label>
-      <span>链接或位置</span>
-      <input name="link">
-    </label>
-    <label>
-      <span>说明</span>
-      <textarea name="note" rows="3"></textarea>
-    </label>
-    <label>
-      <span>环境与版本说明 <em class="required-mark">*</em></span>
-      <textarea name="environment_notes" rows="3" required></textarea>
-    </label>
-    <label>
-      <span>改动点 <em class="required-mark">*</em></span>
-      <textarea name="change_points" rows="3" required></textarea>
-    </label>
-    <label>
-      <span>数据库说明</span>
-      <textarea name="database_notes" rows="3"></textarea>
-    </label>
-    <label>
-      <span>已知问题</span>
-      <textarea name="known_issues" rows="3"></textarea>
-    </label>
-    <fieldset>
-      <legend>是否含 AI 生成内容 <em class="required-mark">*</em></legend>
-      <div class="choice-row">
-        <label>
-          <input type="radio" name="is_ai_generated" value="1" required>
-          <span>是</span>
-        </label>
-        <label>
-          <input type="radio" name="is_ai_generated" value="0" required>
-          <span>否</span>
-        </label>
-      </div>
-    </fieldset>
-    <button type="submit">提交成果</button>
-  </form>
+  {% if task['is_revoked'] %}
+    <p class="muted">已撤销任务不能继续提交成果。</p>
+  {% else %}
+    <form method="post" action="{{ url_for('task_submit', task_id=task['id']) }}">
+      <input type="hidden" name="source" value="submissions">
+      <label>
+        <span>提交内容标题 <em class="required-mark">*</em></span>
+        <input name="title" required>
+      </label>
+      <label>
+        <span>链接或位置</span>
+        <input name="link">
+      </label>
+      <label>
+        <span>说明</span>
+        <textarea name="note" rows="3"></textarea>
+      </label>
+      <label>
+        <span>环境与版本说明 <em class="required-mark">*</em></span>
+        <textarea name="environment_notes" rows="3" required></textarea>
+      </label>
+      <label>
+        <span>改动点 <em class="required-mark">*</em></span>
+        <textarea name="change_points" rows="3" required></textarea>
+      </label>
+      <label>
+        <span>数据库说明</span>
+        <textarea name="database_notes" rows="3"></textarea>
+      </label>
+      <label>
+        <span>已知问题</span>
+        <textarea name="known_issues" rows="3"></textarea>
+      </label>
+      <fieldset>
+        <legend>是否含 AI 生成内容 <em class="required-mark">*</em></legend>
+        <div class="choice-row">
+          <label>
+            <input type="radio" name="is_ai_generated" value="1" required>
+            <span>是</span>
+          </label>
+          <label>
+            <input type="radio" name="is_ai_generated" value="0" required>
+            <span>否</span>
+          </label>
+        </div>
+      </fieldset>
+      <button type="submit">提交成果</button>
+    </form>
+  {% endif %}
 </section>
 
 <section class="card">

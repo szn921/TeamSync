@@ -32,6 +32,7 @@
       <div class="sidebar-footer">
         <div class="user-name">{{ session.get('user_name') }}</div>
         <div class="user-role">{{ session.get('user_role') }}</div>
+        <a class="logout-link" href="{{ url_for('change_password') }}">修改密码</a>
         <a class="logout-link" href="{{ url_for('logout') }}">退出登录</a>
       </div>
     </aside>

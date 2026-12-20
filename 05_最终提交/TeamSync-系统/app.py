@@ -17,7 +17,7 @@ from flask import (
     send_file,
     url_for,
 )
-from werkzeug.security import check_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash
 
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -33,6 +33,12 @@ app = Flask(
 app.secret_key = "team-sync-course-project-key"
 app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024
 TASK_STATUSES = ("待开始", "进行中", "已完成", "已验收")
+TASK_STATUS_PROGRESS_RULES = {
+    "待开始": (0, 0),
+    "进行中": (1, 99),
+    "已完成": (100, 100),
+    "已验收": (100, 100),
+}
 ACCEPTANCE_CHECKS = ("能否运行", "能否部署", "数据是否正确", "安全性检查")
 ISSUE_STATUSES = ("待处理", "处理中", "已解决")
 ALLOWED_ATTACHMENT_EXTENSIONS = {".pdf", ".doc", ".docx", ".txt"}
@@ -97,7 +103,10 @@ def refresh_risk_alerts():
     five_days_later = (today + timedelta(days=5)).isoformat()
     today_text = today.isoformat()
     tasks = query_db(
-        "SELECT * FROM tasks WHERE status NOT IN ('已完成', '已验收')"
+        """
+        SELECT * FROM tasks
+        WHERE status NOT IN ('已完成', '已验收') AND is_revoked = 0
+        """
     )
     connection = get_db()
     connection.execute("DELETE FROM risk_alerts")
@@ -135,6 +144,45 @@ def datetime_now():
     from datetime import datetime
 
     return datetime.now().isoformat(timespec="seconds")
+
+
+def task_status_progress_error(status, raw_progress):
+    if status not in TASK_STATUSES:
+        return "任务状态无效。"
+    try:
+        progress = int(raw_progress)
+    except (TypeError, ValueError):
+        return "任务进度必须是 0 到 100 的整数。"
+    if progress < 0 or progress > 100:
+        return "任务进度必须在 0 到 100 之间。"
+    minimum, maximum = TASK_STATUS_PROGRESS_RULES[status]
+    if progress < minimum or progress > maximum:
+        if status == "待开始":
+            return "待开始任务的进度必须为 0%。"
+        if status == "进行中":
+            return "进行中任务的进度必须在 1% 到 99% 之间。"
+        return "已完成或已验收任务的进度必须为 100%。"
+    return None
+
+
+def task_related_counts(task_id):
+    counts = {}
+    queries = {
+        "成果提交": "SELECT COUNT(*) FROM submissions WHERE task_id = ?",
+        "问题反馈": "SELECT COUNT(*) FROM issues WHERE task_id = ?",
+        "验收记录": "SELECT COUNT(*) FROM acceptances WHERE task_id = ?",
+        "附件": "SELECT COUNT(*) FROM task_attachments WHERE task_id = ?",
+        "进度记录": "SELECT COUNT(*) FROM task_updates WHERE task_id = ?",
+        "评论": "SELECT COUNT(*) FROM task_comments WHERE task_id = ?",
+        "依赖关系": """
+            SELECT COUNT(*) FROM task_dependencies
+            WHERE task_id = ? OR predecessor_task_id = ?
+        """,
+    }
+    for label, query in queries.items():
+        args = (task_id, task_id) if "predecessor_task_id" in query else (task_id,)
+        counts[label] = query_db(query, args, one=True)[0]
+    return counts
 
 
 def parse_predecessor_ids(raw_ids):
@@ -250,6 +298,88 @@ def logout():
     return redirect(url_for("login"))
 
 
+@app.route("/register", methods=["GET", "POST"])
+def register():
+    error = None
+    form_values = {"username": "", "name": ""}
+    if request.method == "POST":
+        username = request.form.get("username", "").strip()
+        name = request.form.get("name", "").strip()
+        password = request.form.get("password", "")
+        confirm_password = request.form.get("confirm_password", "")
+        form_values = {"username": username, "name": name}
+        if not username:
+            error = "请填写用户名。"
+        elif len(username) < 3 or len(username) > 32:
+            error = "用户名长度应为 3 到 32 个字符。"
+        elif not name:
+            error = "请填写姓名。"
+        elif not password:
+            error = "请填写密码。"
+        elif len(password) < 6:
+            error = "密码长度不能少于 6 位。"
+        elif password != confirm_password:
+            error = "两次输入的密码不一致。"
+        elif query_db(
+            "SELECT id FROM users WHERE username = ?",
+            (username,),
+            one=True,
+        ):
+            error = "用户名已存在。"
+        else:
+            db = get_db()
+            db.execute(
+                """
+                INSERT INTO users (name, student_id, username, password_hash, role, created_at)
+                VALUES (?, NULL, ?, ?, '普通成员', ?)
+                """,
+                (name, username, generate_password_hash(password), datetime_now()),
+            )
+            db.commit()
+            flash("注册成功，请使用新账号登录。")
+            return redirect(url_for("login"))
+    return render_template(
+        "register.html",
+        error=error,
+        form_values=form_values,
+    )
+
+
+@app.route("/change-password", methods=["GET", "POST"])
+@login_required
+def change_password():
+    error = None
+    if request.method == "POST":
+        current_password = request.form.get("current_password", "")
+        new_password = request.form.get("new_password", "")
+        confirm_password = request.form.get("confirm_password", "")
+        user = query_db(
+            "SELECT * FROM users WHERE id = ?",
+            (session["user_id"],),
+            one=True,
+        )
+        if not user or not check_password_hash(user["password_hash"], current_password):
+            error = "当前密码不正确。"
+        elif not new_password:
+            error = "请填写新密码。"
+        elif len(new_password) < 6:
+            error = "新密码长度不能少于 6 位。"
+        elif new_password != confirm_password:
+            error = "两次输入的新密码不一致。"
+        elif new_password == current_password:
+            error = "新密码不能与当前密码相同。"
+        else:
+            db = get_db()
+            db.execute(
+                "UPDATE users SET password_hash = ? WHERE id = ?",
+                (generate_password_hash(new_password), session["user_id"]),
+            )
+            db.commit()
+            flash("密码修改成功。")
+            return redirect(url_for("dashboard"))
+    return render_template("change_password.html", error=error)
+
+
 @app.route("/dashboard")
 @login_required
 def dashboard():
@@ -260,6 +390,7 @@ def dashboard():
         SELECT t.*, u.name AS assignee_name
         FROM tasks t
         LEFT JOIN users u ON u.id = t.assignee_id
+        WHERE t.is_revoked = 0
         ORDER BY t.due_date, t.id
         """
     )
@@ -310,6 +441,7 @@ def dashboard():
 def tasks():
     status = request.args.get("status", "")
     assignee = request.args.get("assignee", "")
+    view = request.args.get("view", "")
     sql = """
         SELECT t.*, u.name AS assignee_name, c.name AS creator_name
         FROM tasks t
@@ -318,6 +450,10 @@ def tasks():
     """
     conditions = []
     params = []
+    if view == "revoked":
+        conditions.append("t.is_revoked = 1")
+    else:
+        conditions.append("t.is_revoked = 0")
     if status:
         conditions.append("t.status = ?")
         params.append(status)
@@ -335,6 +471,7 @@ def tasks():
         users=users,
         status=status,
         assignee=assignee,
+        view=view,
     )
 
 
@@ -343,7 +480,11 @@ def tasks():
 def task_new():
     users = query_db("SELECT id, name FROM users ORDER BY id")
     available_tasks = query_db(
-        "SELECT id, title, status, due_date FROM tasks ORDER BY due_date, id"
+        """
+        SELECT id, title, status, due_date FROM tasks
+        WHERE is_revoked = 0
+        ORDER BY due_date, id
+        """
     )
     if request.method == "POST":
         title = request.form.get("title", "").strip()
@@ -447,7 +588,16 @@ def task_detail(task_id):
     )
     if task is None:
         abort(404)
-    can_update_status = task["assignee_id"] == session["user_id"]
+    can_update_status = (
+        task["assignee_id"] == session["user_id"]
+        and not task["is_revoked"]
+        and task["status"] != "已验收"
+    )
+    can_manage_task = task["created_by"] == session["user_id"]
+    can_accept_task = (
+        task["status"] == "已完成"
+        and not task["is_revoked"]
+    )
     predecessors = query_db(
         """
         SELECT td.id,
@@ -552,6 +702,8 @@ def task_detail(task_id):
         "task_detail.html",
         task=task,
         can_update_status=can_update_status,
+        can_manage_task=can_manage_task,
+        can_accept_task=can_accept_task,
         predecessors=predecessors,
         updates=updates,
         comments=comments,
@@ -691,6 +843,7 @@ def submissions():
         FROM tasks t
         LEFT JOIN users u ON u.id = t.assignee_id
         LEFT JOIN submissions s ON s.task_id = t.id
+        WHERE t.is_revoked = 0
         GROUP BY t.id, t.title, t.status, t.due_date, u.name
         ORDER BY t.due_date, t.id
         """
@@ -761,7 +914,11 @@ def task_edit(task_id):
         abort(404)
     users = query_db("SELECT id, name FROM users ORDER BY id")
     available_tasks = query_db(
-        "SELECT id, title, status, due_date FROM tasks WHERE id != ? ORDER BY due_date, id",
+        """
+        SELECT id, title, status, due_date FROM tasks
+        WHERE id != ? AND is_revoked = 0
+        ORDER BY due_date, id
+        """,
         (task_id,),
     )
     selected_predecessor_rows = query_db(
@@ -770,6 +927,9 @@ def task_edit(task_id):
     )
     selected_predecessor_ids = [row["predecessor_task_id"] for row in selected_predecessor_rows]
     if request.method == "POST":
+        if task["is_revoked"]:
+            flash("已撤销任务不能编辑。")
+            return redirect(url_for("task_detail", task_id=task_id))
         title = request.form.get("title", "").strip()
         description = request.form.get("description", "").strip()
         assignee_id = request.form.get("assignee_id", "")
@@ -777,20 +937,51 @@ def task_edit(task_id):
         priority = request.form.get("priority", "中")
         attachment_note = request.form.get("attachment_note", "").strip() or None
         predecessor_ids = parse_predecessor_ids(request.form.getlist("predecessor_ids"))
-        error = None
-        if not title or not assignee_id or not due_date:
-            flash("请填写任务名称、负责人和截止日期。")
+        if task["status"] == "已验收":
+            status = task["status"]
+            progress = task["progress"]
         else:
-            error = predecessor_ids_error(task_id, predecessor_ids)
+            status = request.form.get("status", task["status"]).strip()
+            progress = request.form.get("progress", task["progress"]).strip()
+        error = None
+        if not title:
+            error = "请填写任务名称。"
+        elif not assignee_id:
+            error = "请选择任务负责人。"
+        elif not assignee_id.isdigit() or int(assignee_id) <= 0:
+            error = "任务负责人无效。"
+        elif not due_date:
+            error = "请选择截止日期。"
+        elif task["status"] != "已验收" and status == "已验收":
+            error = "已验收状态只能由验收通过产生。"
+        else:
+            try:
+                date.fromisoformat(due_date)
+            except ValueError:
+                error = "截止日期格式无效。"
+            if error is None:
+                assignee = query_db(
+                    "SELECT id FROM users WHERE id = ?",
+                    (int(assignee_id),),
+                    one=True,
+                )
+                if assignee is None:
+                    error = "任务负责人无效。"
+            if error is None:
+                error = task_status_progress_error(status, progress)
+            if error is None:
+                error = predecessor_ids_error(task_id, predecessor_ids)
         if error:
             flash(error)
         else:
+            status_changed = status != task["status"] or int(progress) != task["progress"]
             db = get_db()
             db.execute(
                 """
                 UPDATE tasks
                 SET title = ?, description = ?, assignee_id = ?, due_date = ?,
-                    priority = ?, attachment_note = ?, updated_at = ?
+                    priority = ?, attachment_note = ?, status = ?, progress = ?,
+                    updated_at = ?
                 WHERE id = ?
                 """,
                 (
@@ -800,11 +991,28 @@ def task_edit(task_id):
                     due_date,
                     priority,
                     attachment_note,
+                    status,
+                    int(progress),
                     datetime_now(),
                     task_id,
                 ),
             )
             replace_task_dependencies(db, task_id, predecessor_ids, session["user_id"])
+            if status_changed:
+                db.execute(
+                    """
+                    INSERT INTO task_updates (task_id, user_id, progress, status, note, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        task_id,
+                        session["user_id"],
+                        int(progress),
+                        status,
+                        "通过编辑任务更新状态和进度。",
+                        datetime_now(),
+                    ),
+                )
             db.commit()
             flash("任务信息已更新。")
             return redirect(url_for("task_detail", task_id=task_id))
@@ -817,20 +1025,84 @@ def task_edit(task_id):
     )
 
 
+@app.route("/tasks/<int:task_id>/revoke", methods=["POST"])
+@login_required
+def task_revoke(task_id):
+    task = query_db("SELECT * FROM tasks WHERE id = ?", (task_id,), one=True)
+    if task is None:
+        abort(404)
+    if task["created_by"] != session["user_id"]:
+        flash("只有任务发布者可以撤销任务。")
+        return redirect(url_for("task_detail", task_id=task_id))
+    if task["is_revoked"]:
+        flash("该任务已经是撤销状态。")
+        return redirect(url_for("task_detail", task_id=task_id))
+    db = get_db()
+    db.execute(
+        """
+        UPDATE tasks
+        SET is_revoked = 1, revoked_at = ?, updated_at = ?
+        WHERE id = ?
+        """,
+        (datetime_now(), datetime_now(), task_id),
+    )
+    db.execute("DELETE FROM risk_alerts WHERE task_id = ?", (task_id,))
+    db.commit()
+    flash("任务已撤销；历史记录保留，普通任务列表不再展示。")
+    return redirect(url_for("task_detail", task_id=task_id))
+
+
+@app.route("/tasks/<int:task_id>/delete", methods=["POST"])
+@login_required
+def task_delete(task_id):
+    task = query_db("SELECT * FROM tasks WHERE id = ?", (task_id,), one=True)
+    if task is None:
+        abort(404)
+    if task["created_by"] != session["user_id"]:
+        flash("只有任务发布者可以删除任务。")
+        return redirect(url_for("task_detail", task_id=task_id))
+    related_counts = task_related_counts(task_id)
+    blocked_items = [f"{label} {count} 条" for label, count in related_counts.items() if count]
+    if blocked_items:
+        flash(
+            "任务存在关联业务记录，为保护历史数据不能删除："
+            + "、".join(blocked_items)
+            + "。请改用撤销任务。"
+        )
+        return redirect(url_for("task_detail", task_id=task_id))
+    db = get_db()
+    db.execute("DELETE FROM risk_alerts WHERE task_id = ?", (task_id,))
+    db.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+    db.commit()
+    flash("任务及其无关联业务数据已删除。")
+    return redirect(url_for("tasks"))
+
+
 @app.route("/tasks/<int:task_id>/progress", methods=["POST"])
 @login_required
 def task_progress(task_id):
-    task = query_db("SELECT assignee_id FROM tasks WHERE id = ?", (task_id,), one=True)
+    task = query_db("SELECT * FROM tasks WHERE id = ?", (task_id,), one=True)
     if task is None:
         abort(404)
+    if task["is_revoked"]:
+        flash("已撤销任务不能更新进度。")
+        return redirect(url_for("task_detail", task_id=task_id))
     if task["assignee_id"] != session["user_id"]:
         flash("只有任务负责人可以更新任务状态。")
         return redirect(url_for("task_detail", task_id=task_id))
-    progress = max(0, min(100, int(request.form.get("progress", 0))))
+    try:
+        progress = int(request.form.get("progress", 0))
+    except (TypeError, ValueError):
+        flash("任务进度必须是 0 到 100 的整数。")
+        return redirect(url_for("task_detail", task_id=task_id))
     status = request.form.get("status", "进行中")
     note = request.form.get("note", "").strip()
-    if status not in TASK_STATUSES:
-        flash("任务状态无效。")
+    if status == "已验收":
+        flash("已验收状态只能由验收通过产生。")
+        return redirect(url_for("task_detail", task_id=task_id))
+    status_progress_error = task_status_progress_error(status, progress)
+    if status_progress_error:
+        flash(status_progress_error)
         return redirect(url_for("task_detail", task_id=task_id))
     db = get_db()
     db.execute(
@@ -852,6 +1124,12 @@ def task_progress(task_id):
 @app.route("/tasks/<int:task_id>/comment", methods=["POST"])
 @login_required
 def task_comment(task_id):
+    task = query_db("SELECT is_revoked FROM tasks WHERE id = ?", (task_id,), one=True)
+    if task is None:
+        abort(404)
+    if task["is_revoked"]:
+        flash("已撤销任务不能继续提交反馈。")
+        return redirect(url_for("task_detail", task_id=task_id))
     comment = request.form.get("comment", "").strip()
     if comment:
         db = get_db()
@@ -870,9 +1148,12 @@ def task_comment(task_id):
 @app.route("/tasks/<int:task_id>/issues", methods=["POST"])
 @login_required
 def issue_create(task_id):
-    task = query_db("SELECT id FROM tasks WHERE id = ?", (task_id,), one=True)
+    task = query_db("SELECT * FROM tasks WHERE id = ?", (task_id,), one=True)
     if task is None:
         abort(404)
+    if task["is_revoked"]:
+        flash("已撤销任务不能继续新增问题。")
+        return redirect(url_for("task_detail", task_id=task_id))
     description = request.form.get("description", "").strip()
     handler_id = request.form.get("handler_id", "")
     if not description:
@@ -930,6 +1211,7 @@ def issues():
         SELECT t.id, t.title, t.status, t.due_date, u.name AS assignee_name
         FROM tasks t
         LEFT JOIN users u ON u.id = t.assignee_id
+        WHERE t.is_revoked = 0
         ORDER BY t.due_date, t.id
         """
     )
@@ -952,9 +1234,12 @@ def issues_create():
     if not task_id or not task_id.isdigit() or int(task_id) <= 0:
         flash("请选择关联任务。")
         return redirect(url_for("issues"))
-    task = query_db("SELECT id FROM tasks WHERE id = ?", (int(task_id),), one=True)
+    task = query_db("SELECT * FROM tasks WHERE id = ?", (int(task_id),), one=True)
     if task is None:
         flash("关联任务不存在。")
+        return redirect(url_for("issues"))
+    if task["is_revoked"]:
+        flash("已撤销任务不能继续新增问题。")
         return redirect(url_for("issues"))
     if not description:
         flash("请填写问题描述。")
@@ -1046,6 +1331,12 @@ def task_submit(task_id):
         redirect_target = url_for("submission_task", task_id=task_id)
     else:
         redirect_target = url_for("task_detail", task_id=task_id)
+    task = query_db("SELECT is_revoked FROM tasks WHERE id = ?", (task_id,), one=True)
+    if task is None:
+        abort(404)
+    if task["is_revoked"]:
+        flash("已撤销任务不能继续提交成果。")
+        return redirect(redirect_target)
     title = request.form.get("title", "").strip()
     link = request.form.get("link", "").strip()
     note = request.form.get("note", "").strip()
@@ -1106,6 +1397,7 @@ def acceptance():
                (SELECT a.result FROM acceptances a WHERE a.task_id = t.id ORDER BY a.created_at DESC LIMIT 1) AS latest_result
         FROM tasks t
         LEFT JOIN users u ON u.id = t.assignee_id
+        WHERE t.is_revoked = 0
         ORDER BY t.due_date, t.id
         """
     )
@@ -1139,6 +1431,9 @@ def acceptance_task(task_id):
     )
     if task is None:
         abort(404)
+    if task["is_revoked"] or task["status"] != "已完成":
+        flash("只有已完成且未撤销的任务才能进入验收。")
+        return redirect(url_for("acceptance"))
     submissions = query_db(
         """
         SELECT s.*, u.name AS user_name
@@ -1183,13 +1478,16 @@ def acceptance_task(task_id):
 @app.route("/tasks/<int:task_id>/accept", methods=["POST"])
 @login_required
 def task_accept(task_id):
-    task = query_db("SELECT id FROM tasks WHERE id = ?", (task_id,), one=True)
+    task = query_db("SELECT * FROM tasks WHERE id = ?", (task_id,), one=True)
     if task is None:
         abort(404)
     if request.form.get("source") == "acceptance":
         redirect_target = url_for("acceptance_task", task_id=task_id)
     else:
         redirect_target = url_for("task_detail", task_id=task_id)
+    if task["is_revoked"] or task["status"] != "已完成":
+        flash("只有已完成且未撤销的任务才能提交验收。")
+        return redirect(redirect_target)
     result = request.form.get("result", "").strip()
     comment = request.form.get("comment", "").strip()
     passed_checks = request.form.getlist("passed_checks")

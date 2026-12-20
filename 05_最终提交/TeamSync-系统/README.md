@@ -5,9 +5,12 @@
 ## 功能概览
 
 - 登录与会话。
+- 组员注册和修改密码。
 - 任务创建、分配、编辑、四档状态和进度更新。
+- 任务编辑页支持状态、进度和前置任务复选框。
 - 任务总览统计与延期风险提示。
 - 前置任务标注与循环依赖检查。
+- 任务创建者可软撤销任务；无关联业务记录的任务可安全删除。
 - 成果提交、交接说明和 AI 生成内容标注。
 - 独立成果提交页、问题反馈页、验收管理页。
 - 问题处理人、处理状态、处理说明跟踪。
@@ -48,6 +51,8 @@ TeamSync-系统/
 └─ templates/
    ├─ base.html
    ├─ login.html
+   ├─ register.html
+   ├─ change_password.html
    ├─ dashboard.html
    ├─ tasks.html
    ├─ task_form.html
@@ -91,9 +96,10 @@ TeamSync-系统/
 006_ai_annotation.sql
 007_task_attachment.sql
 008_task_file_attachments.sql
+009_task_lifecycle.sql
 ```
 
-新环境优先使用 `teamSync.sql` 建库。升级已有数据库前必须先备份数据库，再按编号执行迁移脚本。
+新环境优先使用 `teamSync.sql` 建库。升级已有数据库前必须先备份数据库，再按编号执行迁移脚本。`009_task_lifecycle.sql` 为任务增加软撤销字段和索引，不修改已有业务数据。
 
 ## 示例账号
 

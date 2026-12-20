@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     priority TEXT DEFAULT '中',
     status TEXT DEFAULT '待开始',
     progress INTEGER DEFAULT 0,
+    is_revoked INTEGER NOT NULL DEFAULT 0,
+    revoked_at TEXT,
     attachment_note TEXT,
     legacy_status TEXT,
     created_at TEXT NOT NULL,
