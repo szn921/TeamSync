@@ -3,7 +3,7 @@
 {% block content %}
 <section class="page-heading">
   <h1>{{ task['title'] }}</h1>
-  <div>
+  <div class="page-heading-actions">
     {% if not task['is_revoked'] %}
       <a class="button" href="{{ url_for('task_edit', task_id=task['id']) }}">编辑任务</a>
     {% endif %}

@@ -3,12 +3,14 @@
 {% block content %}
 <section class="page-heading">
   <h1>任务列表</h1>
-  <a class="button" href="{{ url_for('task_new') }}">新建任务</a>
-  {% if view == 'revoked' %}
-    <a class="button secondary-button" href="{{ url_for('tasks') }}">正常任务</a>
-  {% else %}
-    <a class="button secondary-button" href="{{ url_for('tasks', view='revoked') }}">已撤销任务</a>
-  {% endif %}
+  <div class="page-heading-actions">
+    <a class="button" href="{{ url_for('task_new') }}">新建任务</a>
+    {% if view == 'revoked' %}
+      <a class="button secondary-button" href="{{ url_for('tasks') }}">正常任务</a>
+    {% else %}
+      <a class="button secondary-button" href="{{ url_for('tasks', view='revoked') }}">已撤销任务</a>
+    {% endif %}
+  </div>
 </section>
 
 <form class="filters" method="get">
